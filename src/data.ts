@@ -271,6 +271,22 @@ export const save = (s: Save) => {
     /* хранилище недоступно или переполнено */
   }
 };
+// Разбор файла сохранения для переноса прогресса между адресами сайта.
+export function parseSave(text: string): Save | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (!("v" in r) && !("stars" in r) && !("level" in r)) return null;
+  const out = normalizeSave(r);
+  out.started =
+    out.started || out.max > 0 || out.level > 0 || out.stars.some(Boolean);
+  return out;
+}
 export const load = (): Save => {
   let text: string | null = null;
   try {

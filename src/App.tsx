@@ -31,6 +31,8 @@ import {
   Gamepad2,
   ArrowLeft,
   Check,
+  Download,
+  Upload,
 } from "lucide-react";
 import {
   audio,
@@ -39,6 +41,7 @@ import {
   muted,
   load,
   save,
+  parseSave,
   saveSettings,
   fresh,
   stages,
@@ -161,7 +164,8 @@ function App() {
     ctl = useRef<Controller | null>(null),
     level = useRef(s.level),
     serial = useRef(0),
-    bg = useRef<HTMLDivElement>(null);
+    bg = useRef<HTMLDivElement>(null),
+    upload = useRef<HTMLInputElement>(null);
   const refresh = () => tick((x) => x + 1),
     stars = s.stars.reduce((a, b) => a + b, 0),
     go = (i: number, reset = false) => {
@@ -187,6 +191,33 @@ function App() {
     open("");
     look(s.skin);
     setResult(undefined);
+  };
+  const exportSave = () => {
+    save(s);
+    const url = URL.createObjectURL(
+        new Blob([JSON.stringify(s)], { type: "application/json" }),
+      ),
+      a = document.createElement("a");
+    a.href = url;
+    a.download = "neurosecta-save.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const importSave = async (file: File) => {
+    const next = parseSave(await file.text());
+    if (!next) {
+      fail(
+        "Не удалось прочитать файл. Нужен файл сохранения neurosecta-save.json, скачанный кнопкой «Скачать сохранение».",
+      );
+      open("Ошибка");
+      return;
+    }
+    Object.assign(s, next);
+    level.current = s.level;
+    save(s);
+    look(s.skin);
+    menu();
+    refresh();
   };
   const back = () => {
     if (session) {
@@ -455,7 +486,7 @@ function App() {
               <Info />
               Об игре
             </button>
-            <span>v. 1.1.2</span>
+            <span>v. 1.1.3</span>
           </footer>
         </>
       ) : (
@@ -749,6 +780,21 @@ function App() {
                     }}
                   />
                 </label>
+                {btn("Скачать сохранение", Download, exportSave)}
+                {btn("Загрузить сохранение", Upload, () =>
+                  upload.current?.click(),
+                )}
+                <input
+                  ref={upload}
+                  type="file"
+                  accept=".json,application/json"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) importSave(f);
+                  }}
+                />
                 {btn("Управление", Gamepad2, () => open("Управление"))}
               </>
             )}
