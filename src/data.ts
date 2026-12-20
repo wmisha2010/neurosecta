@@ -311,8 +311,15 @@ export const load = (): Save => {
     return out;
   }
 };
+export const musicTracks = [
+  "Ночной эмбиент",
+  "Мягкий синтвейв",
+  "Неоновый бег",
+  "Без музыки",
+];
 export type Settings = {
   music: number;
+  track: number;
   fx: number;
   sens: number;
   quality: number;
@@ -322,6 +329,7 @@ export type Settings = {
 };
 const defaults: Settings = {
   music: 35,
+  track: 0,
   fx: 60,
   sens: 50,
   quality: 0,
@@ -334,6 +342,7 @@ function normalizeSettings(raw: unknown): Settings {
   const r = raw as Record<string, unknown>;
   return {
     music: clampInt(r.music, 0, 100, defaults.music),
+    track: clampInt(r.track, 0, musicTracks.length - 1, defaults.track),
     fx: clampInt(r.fx, 0, 100, defaults.fx),
     sens: clampInt(r.sens, 10, 100, defaults.sens),
     quality: clampInt(r.quality, 0, 4, defaults.quality),
@@ -359,8 +368,13 @@ export const saveSettings = () => {
     /* настройки останутся только в памяти */
   }
 };
-let ac: AudioContext,
-  beat = 0;
+let ac: AudioContext | undefined,
+  musicIn: GainNode | undefined,
+  musicOut: GainNode | undefined,
+  musicLp: BiquadFilterNode | undefined,
+  musicOn = -1,
+  step = 0,
+  nextAt = 0;
 let silent = false;
 try {
   silent = localStorage.getItem("silent") === "1";
@@ -381,7 +395,6 @@ export function tone(
   d = 0.12,
   end = hz * 1.4,
   type: OscillatorType = "sine",
-  music = false,
 ) {
   if (!ac || muted) return;
   const o = ac.createOscillator(),
@@ -392,7 +405,7 @@ export function tone(
   g.connect(ac.destination);
   o.frequency.value = hz;
   o.frequency.exponentialRampToValueAtTime(end, t + d);
-  g.gain.value = music ? settings.music * 0.0009 : settings.fx * 0.0015;
+  g.gain.value = settings.fx * 0.0015;
   g.gain.exponentialRampToValueAtTime(0.0001, t + d);
   o.start();
   o.stop(t + d);
@@ -401,23 +414,290 @@ let boss = false;
 export function theme(b: boolean) {
   boss = b;
 }
+const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+function mnote(
+  f: number,
+  t: number,
+  d: number,
+  o: {
+    w?: OscillatorType;
+    a: number;
+    att: number;
+    rel: number;
+    det?: number;
+  },
+) {
+  if (!ac || !musicIn) return;
+  const osc = ac.createOscillator(),
+    g = ac.createGain();
+  osc.type = o.w || "sine";
+  osc.frequency.value = f;
+  if (o.det) osc.detune.value = o.det;
+  osc.connect(g);
+  g.connect(musicIn);
+  const end = Math.max(o.att + 0.02, d - o.rel);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(o.a, t + o.att);
+  g.gain.setValueAtTime(o.a, t + end);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + end + o.rel);
+  osc.start(t);
+  osc.stop(t + end + o.rel + 0.05);
+}
+function thump(t: number, a: number) {
+  if (!ac || !musicIn) return;
+  const osc = ac.createOscillator(),
+    g = ac.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(108, t);
+  osc.frequency.exponentialRampToValueAtTime(43, t + 0.13);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(a, t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+  osc.connect(g);
+  g.connect(musicIn);
+  osc.start(t);
+  osc.stop(t + 0.26);
+}
+type StepFn = (i: number, t: number, sd: number) => void;
+// Все треки строятся на 8 восьмых в такте; аккорд меняется раз в такт.
+const ambBars: [number, number[]][] = [
+  [45, [57, 59, 64, 67]],
+  [41, [53, 57, 60, 64]],
+  [48, [55, 59, 60, 64]],
+  [43, [50, 55, 59, 64]],
+];
+const ambBells: [number, number][][] = [
+  [[2, 76], [5, 72], [7, 67]],
+  [[1, 72], [4, 69], [6, 76]],
+  [[2, 76], [5, 74], [7, 71]],
+  [[1, 74], [4, 71], [6, 67]],
+];
+const playAmbient: StepFn = (i, t, sd) => {
+  const bar = Math.floor(i / 8) % 4,
+    s = i % 8,
+    bd = sd * 8,
+    [bass, pad] = ambBars[bar];
+  if (s === 0) {
+    for (const n of pad) {
+      mnote(mtof(n), t, bd * 1.2, {
+        w: "triangle",
+        a: 0.02,
+        att: 1.15,
+        rel: 2.7,
+        det: -5,
+      });
+      mnote(mtof(n), t, bd * 1.2, {
+        a: 0.022,
+        att: 1.3,
+        rel: 2.7,
+        det: 5,
+      });
+    }
+    mnote(mtof(bass), t, bd * 0.95, {
+      w: "triangle",
+      a: 0.1,
+      att: 0.45,
+      rel: 1.3,
+    });
+    mnote(mtof(bass), t, bd * 0.95, {
+      a: 0.075,
+      att: 0.55,
+      rel: 1.3,
+    });
+  }
+  for (const [st, n] of ambBells[bar])
+    if (st === s) {
+      mnote(mtof(n), t, 2.4, { a: 0.05, att: 0.015, rel: 2.3 });
+      mnote(mtof(n - 12), t, 1.5, {
+        w: "triangle",
+        a: 0.018,
+        att: 0.02,
+        rel: 1.45,
+      });
+      if (boss)
+        mnote(mtof(n + 7), t + sd * 0.5, 1.3, {
+          a: 0.02,
+          att: 0.01,
+          rel: 1.25,
+        });
+    }
+  if (boss && s % 2 === 0) thump(t, s % 4 === 0 ? 0.16 : 0.085);
+};
+const swBars: [number, number[]][] = [
+  [45, [57, 60, 64, 67]],
+  [41, [53, 57, 60, 64]],
+  [48, [55, 59, 60, 64]],
+  [43, [50, 55, 59, 62]],
+];
+const swBass = [1, 0, 1, 0, 1, 0, 1, 2];
+const swArp = [0, -1, 1, 2, -1, 3, 2, -1];
+const playSynth: StepFn = (i, t, sd) => {
+  const bar = Math.floor(i / 8) % 4,
+    s = i % 8,
+    bd = sd * 8,
+    [bass, pad] = swBars[bar];
+  if (s === 0)
+    for (const n of pad) {
+      mnote(mtof(n), t, bd * 1.03, {
+        w: "triangle",
+        a: 0.027,
+        att: 0.3,
+        rel: 0.6,
+        det: -4,
+      });
+      mnote(mtof(n), t, bd * 1.03, {
+        w: "sawtooth",
+        a: 0.01,
+        att: 0.36,
+        rel: 0.6,
+        det: 4,
+      });
+    }
+  const bp = swBass[s];
+  if (bp) {
+    const f = mtof(bass + (bp === 2 ? 12 : 0));
+    mnote(f, t, sd * 0.92, {
+      w: "triangle",
+      a: 0.095,
+      att: 0.018,
+      rel: 0.2,
+    });
+    mnote(f, t, sd * 0.9, {
+      w: "sawtooth",
+      a: 0.028,
+      att: 0.02,
+      rel: 0.22,
+    });
+  }
+  const tones = [pad[0] + 12, pad[1] + 12, pad[2] + 12, pad[3]];
+  let ai = swArp[s];
+  if (boss && ai < 0) ai = (s + 1) % 4;
+  if (ai >= 0)
+    mnote(mtof(tones[ai % 4]), t, sd * 1.7, {
+      w: "triangle",
+      a: 0.042,
+      att: 0.008,
+      rel: sd * 1.6,
+    });
+  if (s === 0 || s === 4 || (boss && s % 2 === 0))
+    thump(t, s === 0 || s === 4 ? 0.15 : 0.09);
+};
+const neBars: [number, number[]][] = [
+  [45, [57, 60, 64, 67]],
+  [41, [53, 57, 60, 65]],
+  [48, [55, 60, 64, 67]],
+  [43, [55, 59, 62, 67]],
+];
+const neBass = [1, 0, 1, 1, 0, 1, 1, 2];
+const neArp = [0, -1, 1, 2, -1, 3, 2, -1];
+const playNeon: StepFn = (i, t, sd) => {
+  const bar = Math.floor(i / 8) % 4,
+    s = i % 8,
+    bd = sd * 8,
+    [bass, pad] = neBars[bar];
+  if (s === 0)
+    for (const n of pad) {
+      mnote(mtof(n), t, bd * 0.95, {
+        w: "triangle",
+        a: 0.026,
+        att: 0.09,
+        rel: 0.35,
+        det: -4,
+      });
+      mnote(mtof(n), t, bd * 0.95, {
+        w: "sawtooth",
+        a: 0.011,
+        att: 0.12,
+        rel: 0.35,
+        det: 4,
+      });
+    }
+  const bp = neBass[s];
+  if (bp) {
+    const f = mtof(bass + (bp === 2 ? 12 : 0));
+    mnote(f, t, sd * 0.86, {
+      w: "triangle",
+      a: 0.09,
+      att: 0.012,
+      rel: 0.16,
+    });
+    mnote(f, t, sd * 0.84, {
+      w: "sawtooth",
+      a: 0.032,
+      att: 0.015,
+      rel: 0.18,
+    });
+  }
+  const tones = [pad[0] + 12, pad[1] + 12, pad[2] + 12, pad[3]];
+  let ai = neArp[s];
+  if (boss && ai < 0) ai = (s + 2) % 4;
+  if (ai >= 0)
+    mnote(mtof(tones[ai % 4]), t, sd * 1.2, {
+      w: "triangle",
+      a: 0.036,
+      att: 0.007,
+      rel: sd * 1.12,
+    });
+  if (s % 2 === 0 || (boss && s % 2 === 1))
+    thump(t, s % 4 === 0 ? 0.15 : boss && s % 2 ? 0.07 : 0.105);
+};
+const tracks: { bpm: number; cut: number; play: StepFn }[] = [
+  { bpm: 66, cut: 1200, play: playAmbient },
+  { bpm: 84, cut: 1600, play: playSynth },
+  { bpm: 104, cut: 1750, play: playNeon },
+];
+function tick() {
+  if (!ac || !musicOut || !musicLp) return;
+  const now = ac.currentTime,
+    on = settings.track < tracks.length;
+  musicOut.gain.setTargetAtTime(
+    muted || !on ? 0 : (settings.music / 100) * 0.65,
+    now,
+    0.07,
+  );
+  if (document.hidden || muted || !on || settings.music <= 0) {
+    musicOn = -1;
+    return;
+  }
+  const tr = tracks[settings.track];
+  if (musicOn !== settings.track || nextAt < now - 0.4) {
+    musicOn = settings.track;
+    step = 0;
+    nextAt = now + 0.08;
+    musicLp.frequency.setTargetAtTime(tr.cut, now, 0.15);
+  }
+  const sd = 30 / tr.bpm;
+  while (nextAt < now + 0.25) {
+    tr.play(step, nextAt, sd);
+    step++;
+    nextAt += sd;
+  }
+}
 export function audio() {
   if (ac) {
-    if (ac.state === "suspended") ac.resume();
+    if (ac.state === "suspended") void ac.resume();
     return;
   }
   ac = new AudioContext();
-  setInterval(() => {
-    if (document.hidden) return;
-    let n = beat++ % 64,
-      f = [110, 82.41, 130.81, 98][n >> 4];
-    if (n % 4 === 0 || (boss && n % 2 === 0)) {
-      tone(f, 0.44, f, "triangle", true);
-      tone(150, 0.2, 36, "sine", true);
-    }
-    if (n % 2 || boss) {
-      let a = f * [2, 3, 4, 6, 4, 3, 5, 3][(n >> 1) % 8];
-      tone(a, 0.36, a, "sine", true);
-    }
-  }, 145);
+  musicIn = ac.createGain();
+  musicOut = ac.createGain();
+  musicLp = ac.createBiquadFilter();
+  musicLp.type = "lowpass";
+  musicLp.frequency.value = 1400;
+  musicLp.Q.value = 0.4;
+  const delay = ac.createDelay(1.2),
+    fb = ac.createGain(),
+    wet = ac.createGain();
+  delay.delayTime.value = 0.36;
+  fb.gain.value = 0.3;
+  wet.gain.value = 0.22;
+  musicIn.connect(musicLp);
+  musicIn.connect(delay);
+  delay.connect(fb);
+  fb.connect(delay);
+  delay.connect(wet);
+  wet.connect(musicLp);
+  musicLp.connect(musicOut);
+  musicOut.connect(ac.destination);
+  setInterval(tick, 70);
 }

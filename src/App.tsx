@@ -47,6 +47,7 @@ import {
   stages,
   colors,
   skins,
+  musicTracks,
   settings,
   starsFor,
   bossIndex,
@@ -486,7 +487,7 @@ function App() {
               <Info />
               Об игре
             </button>
-            <span>v. 1.1.3</span>
+            <span>v. 1.2.0</span>
           </footer>
         </>
       ) : (
@@ -747,6 +748,22 @@ function App() {
             {panel === "Настройки" && (
               <>
                 {range("Музыка", "music")}
+                <label>
+                  Трек
+                  <select
+                    value={settings.track}
+                    onChange={(e) => {
+                      settings.track = +e.target.value;
+                      config();
+                    }}
+                  >
+                    {musicTracks.map((v, i) => (
+                      <option key={i} value={i}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 {range("Эффекты", "fx")}
                 {range("Камера", "sens", 10)}
                 <label>
