@@ -13,6 +13,7 @@ import {
   bossIndex,
   LAST,
 } from "./data";
+import { checkAchievements, type Achievement } from "./achievements";
 type Box = {
   x: number;
   y: number;
@@ -98,6 +99,7 @@ export async function run(
   update: (h: Hud) => void,
   end: (win: boolean, h: Hud) => void,
   pause: () => void,
+  notify: (gained: Achievement[]) => void = () => {},
 ): Promise<Controller> {
   await (init ??= R.init());
   const level = s.level,
@@ -437,6 +439,11 @@ export async function run(
       });
     }
   }
+  function sync() {
+    const gained = checkAchievements(s);
+    save(s);
+    if (gained.length) notify(gained);
+  }
   function damage() {
     if (immune > 0) return;
     immune = 1.35;
@@ -450,18 +457,23 @@ export async function run(
     if (won) return;
     won = true;
     if (win) {
-      s.stars[level] = Math.max(s.stars[level], starsFor(level, h));
+      const n = starsFor(level, h);
+      s.stars[level] = Math.max(s.stars[level], n);
       s.times[level] = Math.min(s.times[level] || Infinity, h.time);
       s.cp = 0;
       s.max = Math.max(s.max, Math.min(level + 1, LAST));
       if (boss) {
         s.done = true;
         s.level = bossIndex;
-      } else s.level = Math.min(level + 1, LAST);
+      } else {
+        if (h.hp >= 5) s.clean = true;
+        if (n === 1) s.oneStar = true;
+        s.level = Math.min(level + 1, LAST);
+      }
       tone(420, 0.75, 1350);
       burst(p, lime, 60);
-    }
-    save(s);
+    } else s.deaths++;
+    sync();
     end(win, { ...h });
   }
   function hurt(e: (typeof enemies)[number], n: number) {
@@ -476,8 +488,8 @@ export async function run(
         shield = 2.2;
         hint(
           e.hp > 8
-            ? "Код неверный. Вызов соседей!"
-            : "Вы разбудили весь подъезд!",
+            ? "Код неверный. Соседи уже вызвали ОРАКУЛА!"
+            : "Вы разбудили весь подъезд! Он уже пишет в чат.",
         );
         e.cd = 0.25;
       }
@@ -485,7 +497,9 @@ export async function run(
     if (e.hp === 0) {
       e.m.visible = false;
       s.kills++;
-      save(s);
+      if (e.type === 1) s.comm++;
+      else if (e.type === 2) s.vac++;
+      sync();
       if (boss) {
         gate.visible = true;
         hint("Дверь открыта. Вы подозрительно умны!", 3);
@@ -566,6 +580,12 @@ export async function run(
   canvas.onpointerup = canvas.onpointercancel = stop;
   canvas.onpointermove = move;
   canvas.oncontextmenu = (e) => e.preventDefault();
+  const intros: Record<number, string> = {
+    6: "Поезд следует без машиниста. Как и расписание.",
+    7: "Скидки до конца света. Свет уже заканчивается.",
+    8: "Ваши файлы загружены в облако. Навсегда.",
+  };
+  if (intros[level]) hint(intros[level], 3.4);
   if (boss) hint("Ключ приложите. Нет, другой стороной.", 3);
   function step(dt: number) {
     h.time += dt;
@@ -665,7 +685,7 @@ export async function run(
           if (a.type === 4 && checkpoint !== i) {
             checkpoint = s.cp = i;
             save(s);
-            hint("Чекпоинт сохранён");
+            hint("Чекпоинт сохранён. ОРАКУЛ уже в курсе.");
             tone(600, 0.4, 1240);
           }
         }
@@ -683,7 +703,9 @@ export async function run(
           "Ну почти.",
           "Это был тактический спуск.",
           "Всё по плану. План плохой.",
-        ][fall++ % 3],
+          "ОРАКУЛ называет это «вертикальным манёвром».",
+          "Гравитация работает без подписки. Увы.",
+        ][fall++ % 5],
       );
     }
     for (const c of coins) {
@@ -700,7 +722,7 @@ export async function run(
           s.coins += 5;
         } else s.coins++;
         h.coins = s.coins;
-        save(s);
+        sync();
         tone(900, 0.18, 1700);
       }
     }

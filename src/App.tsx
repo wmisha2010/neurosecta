@@ -54,6 +54,11 @@ import {
   LAST,
 } from "./data";
 import { run, type Controller, type Hud } from "./game";
+import {
+  achievements,
+  checkAchievements,
+  type Achievement,
+} from "./achievements";
 const glyphs: Record<string, string> = {
   Н: "M0 0H22V26H52V0H74V72H52V44H22V72H0Z",
   Е: "M0 0H74V17H22V27H66V44H22V55H74V72H0Z",
@@ -151,6 +156,30 @@ const clock = (t: number) =>
   String(Math.floor(t / 60)).padStart(2, "0") +
   ":" +
   String(Math.floor(t % 60)).padStart(2, "0");
+const loadingTips = [
+  "Согласовываем прыжок с начальством…",
+  "Загружаем облако. Оно пока не говорит, какое.",
+  "ОРАКУЛ-9000 проверяет, не передумали ли вы.",
+  "Подключаемся к серверной. Ключ приложите позже.",
+];
+const defeatLines = [
+  "Всё по плану. План плохой.",
+  "ОРАКУЛ-9000 уже записал это в историю болезни.",
+  "Гравитация — единственный сервис, который работает без подписки.",
+  "Ничего страшного. Нейрон у вас не последний.",
+];
+type Toast = { key: number; title: string; text: string };
+function Loading() {
+  const [i, setI] = useState(() => Math.floor(Math.random() * loadingTips.length));
+  useEffect(() => {
+    const id = setInterval(
+      () => setI((x) => (x + 1) % loadingTips.length),
+      2600,
+    );
+    return () => clearInterval(id);
+  }, []);
+  return <div className="loading">{loadingTips[i]}</div>;
+}
 function App() {
   const [s] = useState(load),
     [panel, open] = useState(""),
@@ -160,13 +189,15 @@ function App() {
     [error, fail] = useState(""),
     [preview, look] = useState(s.skin),
     [, tick] = useState(0),
-    [ready, setReady] = useState(false);
+    [ready, setReady] = useState(false),
+    [toasts, setToasts] = useState<Toast[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null),
     ctl = useRef<Controller | null>(null),
     level = useRef(s.level),
     serial = useRef(0),
     bg = useRef<HTMLDivElement>(null),
-    upload = useRef<HTMLInputElement>(null);
+    upload = useRef<HTMLInputElement>(null),
+    toastSeq = useRef(0);
   const refresh = () => tick((x) => x + 1),
     stars = s.stars.reduce((a, b) => a + b, 0),
     go = (i: number, reset = false) => {
@@ -218,6 +249,11 @@ function App() {
     save(s);
     look(s.skin);
     menu();
+    const gained = checkAchievements(s);
+    if (gained.length) {
+      save(s);
+      pushToasts(gained);
+    }
     refresh();
   };
   const back = () => {
@@ -229,6 +265,41 @@ function App() {
       open(panel === "Пауза" ? "" : "Пауза");
     } else open("");
   };
+  const pushToasts = (list: Achievement[]) => {
+    if (!list.length) return;
+    const items =
+      list.length > 3
+        ? [
+            {
+              key: ++toastSeq.current,
+              title: `Открыто достижений: ${list.length}`,
+              text:
+                list
+                  .slice(0, 3)
+                  .map((a) => a.name)
+                  .join(" • ") + ` и ещё ${list.length - 3}`,
+            },
+          ]
+        : list.map((a) => ({
+            key: ++toastSeq.current,
+            title: a.name,
+            text: a.desc,
+          }));
+    setToasts((t) => [...t, ...items]);
+    tone(720, 0.28, 1180);
+    for (const it of items)
+      setTimeout(
+        () => setToasts((t) => t.filter((x) => x.key !== it.key)),
+        5200,
+      );
+  };
+  useEffect(() => {
+    const gained = checkAchievements(s);
+    if (gained.length) {
+      save(s);
+      pushToasts(gained);
+    }
+  }, []);
   useEffect(() => {
     const start = () => audio(),
       fs = () => refresh();
@@ -253,6 +324,7 @@ function App() {
         open(ok ? "Победа!" : "Поражение");
       },
       () => open("Пауза"),
+      pushToasts,
     )
       .then((c) => {
         if (dead) c.dispose();
@@ -360,21 +432,7 @@ function App() {
     </button>
   );
   const prev = level.current,
-    ach = [
-      ["Первый шаг", "Пройти первый этап", s.stars[0]],
-      [
-        "Не баг, а фича",
-        "Найти секретный кристалл",
-        s.items.some((v) => v.endsWith("S")),
-      ],
-      ["Антиспам", "Уничтожить 5 роботов", s.kills >= 5],
-      ["Дверь открыта", "Победить домофон", s.done || s.stars[bossIndex] > 0],
-      [
-        "Местная легенда",
-        `Собрать ${stages.length * 3} звёзд`,
-        stars === stages.length * 3,
-      ],
-    ];
+    unlockedCount = achievements.filter((a) => s.ach.includes(a.id)).length;
   return (
     <main
       onClickCapture={(e) => {
@@ -487,15 +545,13 @@ function App() {
               <Info />
               Об игре
             </button>
-            <span>v. 1.2.0</span>
+            <span>v. 1.3.0</span>
           </footer>
         </>
       ) : (
         <>
           <canvas key={session} ref={canvas} />
-          {!ready && !error && (
-            <div className="loading">Согласовываем прыжок с начальством…</div>
-          )}
+          {!ready && !error && <Loading />}
           <header className="hud">
             <div className="profile">
               <Portrait />
@@ -699,6 +755,11 @@ function App() {
                       s.owned.push(preview);
                       s.skin = preview;
                       save(s);
+                      const gained = checkAchievements(s);
+                      if (gained.length) {
+                        save(s);
+                        pushToasts(gained);
+                      }
                       refresh();
                     },
                     true,
@@ -706,16 +767,38 @@ function App() {
                 )}
               </>
             )}
-            {panel === "Достижения" &&
-              ach.map(([a, b, c]) => (
-                <div className="card" key={String(a)}>
-                  <div>
-                    {a}
-                    <small>{b}</small>
-                  </div>
-                  {c ? <Trophy color="#beff16" /> : <Lock />}
-                </div>
-              ))}
+            {panel === "Достижения" && (
+              <>
+                <p>
+                  Открыто {unlockedCount} из {achievements.length}. Прогресс
+                  хранится в сохранении и переносится файлом.
+                </p>
+                {achievements.map((a) => {
+                  const done = s.ach.includes(a.id),
+                    v = Math.min(a.target, a.value(s));
+                  return (
+                    <div
+                      className={"card ach" + (done ? " got" : "")}
+                      key={a.id}
+                    >
+                      <div>
+                        {a.name}
+                        <small>{a.desc}</small>
+                        {!done && a.target > 1 && (
+                          <div className="achbar">
+                            <i style={{ width: (v / a.target) * 100 + "%" }} />
+                          </div>
+                        )}
+                      </div>
+                      <span>
+                        {!done && a.target > 1 && `${v}/${a.target}`}
+                        {done ? <Trophy color="#beff16" /> : <Lock />}
+                      </span>
+                    </div>
+                  );
+                })}
+              </>
+            )}
             {panel === "Рекорды" && (
               <>
                 <p>
@@ -741,6 +824,11 @@ function App() {
                   Ты — Нейрон. Единственный, кто не принял пользовательское
                   соглашение. Отыщи фрагменты разума в Нейродворе и взломай
                   умный домофон!
+                </p>
+                <p>
+                  В Метро поезда ходят без машиниста, в ТЦ скидки до конца
+                  света, а твои файлы давно живут в облаке и не спрашивают
+                  разрешения.
                 </p>
                 {btn("Управление", Gamepad2, () => open("Управление"))}
               </>
@@ -884,13 +972,32 @@ function App() {
                       : btn("Дальше", Play, () => go(prev + 1), true)}
                   </>
                 ) : (
-                  <p>Всё по плану. План плохой.</p>
+                  <p>
+                    {
+                      defeatLines[
+                        (Math.max(1, s.deaths) - 1) % defeatLines.length
+                      ]
+                    }
+                  </p>
                 )}
                 {btn("Повторить", RotateCcw, () => go(prev))}
                 {btn("В меню", ArrowLeft, menu)}
               </>
             )}
           </article>
+        </div>
+      )}
+      {toasts.length > 0 && (
+        <div className={panel ? "toasts low" : "toasts"} aria-live="polite">
+          {toasts.map((t) => (
+            <div className="toast" key={t.key}>
+              <Trophy />
+              <div>
+                <b>{t.title}</b>
+                <small>{t.text}</small>
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </main>

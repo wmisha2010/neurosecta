@@ -116,6 +116,72 @@ export const stages = [
     ],
   },
   {
+    name: "Метро без машиниста",
+    sign: "ПОЕЗД БЕЗ МАШИНИСТА",
+    hue: 0x35c9ff,
+    path: [
+      [0, 0, 0, 10, 12],
+      [3, 0.5, 12, 7, 7, 5],
+      [3, 1, 21, 8, 8, 1],
+      [-2, 1.5, 29, 7, 7, 6],
+      [2, 2, 37, 8, 8, 2],
+      [2, 2.5, 46, 9, 8, 4],
+      [-3, 3, 55, 7, 7, 5],
+      [-3, 3.5, 64, 8, 7, 3],
+      [2, 4, 72, 7, 7, 6],
+      [-2, 4.5, 80, 8, 8, 2],
+      [3, 5, 89, 7, 7, 5],
+      [3, 5.5, 98, 8, 7, 1],
+      [0, 6, 108, 12, 10, 9],
+      [9, 3, 46, 5, 5, 8],
+    ],
+  },
+  {
+    name: "ТЦ «Цифровой»",
+    sign: "СКИДКИ ДО КОНЦА СВЕТА",
+    hue: 0xff8a3d,
+    path: [
+      [0, 0, 0, 11, 12],
+      [-3, 1, 12, 7, 7, 5],
+      [0, 2, 20, 8, 8, 2],
+      [4, 2.5, 29, 7, 7, 1],
+      [-2, 3, 37, 7, 7, 5],
+      [1, 4, 46, 9, 8, 4],
+      [5, 4.5, 55, 8, 7, 6],
+      [5, 5.5, 64, 7, 7, 3],
+      [-1, 6.5, 72, 7, 7, 5],
+      [-1, 7, 81, 8, 8, 2],
+      [4, 8, 90, 7, 7, 6],
+      [4, 8.5, 99, 7, 7, 1],
+      [0, 9, 109, 12, 10, 9],
+      [-6, 4.5, 46, 5, 5, 8],
+    ],
+  },
+  {
+    name: "Облачное хранилище",
+    sign: "ФАЙЛЫ УЖЕ НЕ ВАШИ",
+    hue: 0xc4b5fd,
+    path: [
+      [0, 0, 0, 10, 12],
+      [0, 1, 11, 7, 7, 5],
+      [-4, 2, 19, 8, 8, 3],
+      [0, 3, 27, 7, 7, 1],
+      [3, 4, 36, 8, 7, 6],
+      [-2, 5, 44, 7, 7, 5],
+      [-2, 5.5, 53, 8, 7, 2],
+      [3, 6.5, 62, 9, 8, 4],
+      [3, 7, 71, 7, 7, 5],
+      [-2, 7.5, 79, 7, 7, 3],
+      [-1, 8.5, 88, 9, 7, 6],
+      [4, 9, 96, 8, 7, 1],
+      [-1, 9.5, 104, 7, 7, 5],
+      [-1, 10, 113, 8, 8, 2],
+      [-1, 10.5, 122, 7, 7, 3],
+      [0, 11, 132, 12, 10, 9],
+      [9, 7, 62, 5, 5, 8],
+    ],
+  },
+  {
     name: "Умный домофон",
     sign: "КЛЮЧ ПРИЛОЖИТЕ",
     hue: 0xff4287,
@@ -144,10 +210,12 @@ export function starsFor(level: number, h: StarInput) {
   }
   return n;
 }
-export const SAVE_VERSION = 3;
-// В версиях 1–2 было три обычных этапа и босс на индексе 3.
-// В v3 новые этапы вставлены перед боссом, поэтому его звёзды и рекорды переезжают.
+export const SAVE_VERSION = 4;
+// v1–v2: 3 обычных этапа и босс на индексе 3.
+// v3: 6 обычных этапов и босс на индексе 6.
+// v4: перед боссом добавлены «Метро», «ТЦ» и «Облако», босс переехал на индекс 9.
 const LEGACY_BOSS = 3;
+const V3_BOSS = 6;
 export const fresh = () => ({
   v: SAVE_VERSION,
   started: false,
@@ -162,6 +230,12 @@ export const fresh = () => ({
   skin: 0,
   owned: [0],
   kills: 0,
+  vac: 0,
+  comm: 0,
+  deaths: 0,
+  clean: false,
+  oneStar: false,
+  ach: [] as string[],
 });
 export type Save = ReturnType<typeof fresh>;
 const num = (v: unknown) =>
@@ -174,16 +248,18 @@ export function normalizeSave(raw: unknown): Save {
   const base = fresh();
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
   const r = raw as Record<string, unknown>;
-  const legacy =
-    (num(r.v) ?? 1) < SAVE_VERSION && stages.length > LEGACY_BOSS + 1;
-  const source = (i: number) =>
-    legacy
-      ? i < LEGACY_BOSS
-        ? i
-        : i === bossIndex
-          ? LEGACY_BOSS
-          : -1
-      : i;
+  const version = Math.min(
+    SAVE_VERSION,
+    Math.max(1, Math.floor(num(r.v) ?? 1)),
+  );
+  const legacy = version < SAVE_VERSION;
+  const oldBoss = version <= 2 ? LEGACY_BOSS : version === 3 ? V3_BOSS : bossIndex;
+  const source = (i: number) => {
+    if (!legacy) return i;
+    if (version <= 2)
+      return i < LEGACY_BOSS ? i : i === bossIndex ? LEGACY_BOSS : -1;
+    return i <= 5 ? i : i === bossIndex ? V3_BOSS : -1;
+  };
   const rawStars = Array.isArray(r.stars) ? r.stars : [];
   const stars = base.stars.map((_, i) => {
     const src = source(i);
@@ -199,27 +275,28 @@ export function normalizeSave(raw: unknown): Save {
     typeof r.done === "boolean"
       ? r.done
       : legacy
-        ? clampInt(rawStars[LEGACY_BOSS], 0, 3, 0) > 0
+        ? clampInt(rawStars[version <= 2 ? LEGACY_BOSS : V3_BOSS], 0, 3, 0) > 0
         : stars[bossIndex] > 0;
-  const rawLevel = clampInt(
-    r.level,
-    0,
-    legacy ? LEGACY_BOSS : LAST,
-    0,
-  );
-  let max = legacy
-    ? clampInt(r.max, 0, LEGACY_BOSS, -1)
-    : clampInt(r.max, 0, LAST, -1);
+  const oldLevel = clampInt(r.level, 0, oldBoss, 0);
+  // Старый босс становится финальным, а невыигранный слот босса открывает
+  // первый из новых этапов, чтобы прогресс шёл по порядку.
+  const mappedLevel = legacy
+    ? oldLevel === oldBoss
+      ? done
+        ? bossIndex
+        : oldBoss
+      : oldLevel
+    : oldLevel;
+  let max = clampInt(r.max, 0, oldBoss, -1);
   if (max < 0) {
     max = 0;
-    const upto = legacy ? LEGACY_BOSS : LAST;
-    for (let i = 1; i <= upto; i++) if (stars[i - 1] > 0) max = i;
-    if (!legacy) max = Math.max(max, rawLevel);
+    for (let i = 1; i <= oldBoss; i++) if (stars[i - 1] > 0) max = i;
+    if (!legacy) max = Math.max(max, oldLevel);
   }
   if (done) max = LAST;
-  const level = Math.min(rawLevel, max);
+  const level = Math.min(mappedLevel, max);
   const cp = Math.min(
-    legacy && rawLevel === LEGACY_BOSS ? 0 : clampInt(r.cp, 0, 999, 0),
+    legacy && oldLevel === oldBoss ? 0 : clampInt(r.cp, 0, 999, 0),
     Math.max(0, stages[level].path.length - 1),
   );
   const coins = clampInt(r.coins, 0, 9_999_999, 0);
@@ -244,10 +321,15 @@ export function normalizeSave(raw: unknown): Save {
   let skin = clampInt(r.skin, 0, colors.length - 1, 0);
   if (!owned.includes(skin)) skin = owned[0];
   const kills = clampInt(r.kills, 0, 9_999_999, 0);
+  const ach = Array.isArray(r.ach)
+    ? Array.from(
+        new Set(r.ach.filter((v): v is string => typeof v === "string")),
+      ).slice(0, 200)
+    : [];
   const started =
     typeof r.started === "boolean"
       ? r.started
-      : level > 0 || stars.some(Boolean);
+      : level > 0 || stars.some(Boolean) || ach.length > 0;
   return {
     ...base,
     started,
@@ -262,6 +344,12 @@ export function normalizeSave(raw: unknown): Save {
     skin,
     owned,
     kills,
+    vac: clampInt(r.vac, 0, 9_999_999, 0),
+    comm: clampInt(r.comm, 0, 9_999_999, 0),
+    deaths: clampInt(r.deaths, 0, 9_999_999, 0),
+    clean: r.clean === true,
+    oneStar: r.oneStar === true,
+    ach,
   };
 }
 export const save = (s: Save) => {
