@@ -14,6 +14,7 @@ import {
   LAST,
 } from "./data";
 import { checkAchievements, type Achievement } from "./achievements";
+import { hintJokes } from "./humor";
 type Box = {
   x: number;
   y: number;
@@ -334,7 +335,8 @@ export async function run(
         m,
         type,
         hp: boss ? 24 : type === 2 ? 1 : 2,
-        cd: 1.5,
+        // Босс не стреляет, пока висит вступительная подсказка (4 с).
+        cd: boss ? 5 : 1.5,
         home,
       });
     }
@@ -485,13 +487,15 @@ export async function run(
     if (boss) {
       h.boss = e.hp;
       if ((before > 16 && e.hp <= 16) || (before > 8 && e.hp <= 8)) {
-        shield = 2.2;
+        shield = 2.4;
         hint(
           e.hp > 8
             ? "Код неверный. Соседи уже вызвали ОРАКУЛА!"
             : "Вы разбудили весь подъезд! Он уже пишет в чат.",
+          3.4,
         );
-        e.cd = 0.25;
+        // Пауза на передышку: щит держится 2,4 с и ещё 1 с после него.
+        e.cd = 3.4;
       }
     }
     if (e.hp === 0) {
@@ -502,7 +506,9 @@ export async function run(
       sync();
       if (boss) {
         gate.visible = true;
-        hint("Дверь открыта. Вы подозрительно умны!", 3);
+        // Шары, выпущенные до победы, не должны портить финиш.
+        for (const a of shots) a.life = 0;
+        hint("Дверь открыта. Вы подозрительно умны!", 3.6);
       }
     }
   }
@@ -517,8 +523,8 @@ export async function run(
     );
     shots.push({
       m,
-      vel: dir.normalize().multiplyScalar(foe ? 6 : 23),
-      life: 3,
+      vel: dir.normalize().multiplyScalar(foe ? (boss ? 4.5 : 6) : 23),
+      life: boss && foe ? 3.7 : 3,
       foe,
     });
     tone(foe ? 185 : 740, 0.17, 95, "triangle");
@@ -585,8 +591,8 @@ export async function run(
     7: "Скидки до конца света. Свет уже заканчивается.",
     8: "Ваши файлы загружены в облако. Навсегда.",
   };
-  if (intros[level]) hint(intros[level], 3.4);
-  if (boss) hint("Ключ приложите. Нет, другой стороной.", 3);
+  if (intros[level]) hint(intros[level], 6);
+  if (boss) hint("Ключ приложите. Нет, другой стороной.", 4);
   function step(dt: number) {
     h.time += dt;
     shield -= dt;
@@ -685,7 +691,7 @@ export async function run(
           if (a.type === 4 && checkpoint !== i) {
             checkpoint = s.cp = i;
             save(s);
-            hint("Чекпоинт сохранён. ОРАКУЛ уже в курсе.");
+            hint("Чекпоинт сохранён. ОРАКУЛ уже в курсе.", 3.2);
             tone(600, 0.4, 1240);
           }
         }
@@ -706,6 +712,7 @@ export async function run(
           "ОРАКУЛ называет это «вертикальным манёвром».",
           "Гравитация работает без подписки. Увы.",
         ][fall++ % 5],
+        3,
       );
     }
     for (const c of coins) {
@@ -786,18 +793,31 @@ export async function run(
         barrier.visible = shield > 0;
       }
       if (dist < (boss ? 3.7 : 1.5)) damage();
-      if (e.type !== 2 && dist < 15 && dist > 1 && e.cd < 0) {
+      if (
+        e.type !== 2 &&
+        dist < 15 &&
+        dist > 1 &&
+        e.cd < 0 &&
+        !(boss && shield > 0)
+      ) {
         const aim = p.clone().add(new V(0, 1, 0));
         if (blocked(q, aim)) e.cd = 0.3;
         else {
           const dir = aim.clone().sub(q);
-          for (let j = -(boss ? phase : 0); j <= (boss ? phase : 0); j++)
+          // Босс стреляет веером: 1 / 3 / 3 шара с паузами 2 / 1,8 / 1,5 с.
+          const half = boss ? (phase === 0 ? 0 : 1) : 0;
+          const spread = boss ? 0.18 : 0.23;
+          for (let j = -half; j <= half; j++)
             shoot(
               q,
-              dir.clone().applyAxisAngle(new V(0, 1, 0), j * 0.23),
+              dir.clone().applyAxisAngle(new V(0, 1, 0), j * spread),
               true,
             );
-          e.cd = boss ? 1.45 - phase * 0.31 : e.type === 1 ? 2.8 : 1.9;
+          e.cd = boss
+            ? [2, 1.8, 1.5][phase]
+            : e.type === 1
+              ? 2.8
+              : 1.9;
         }
       }
     }
@@ -832,7 +852,10 @@ export async function run(
             a.life = 0;
             burst(a.m.position, a.foe ? pink : cyan, 3);
           } else if (a.foe) {
-            if (a.m.position.distanceTo(p.clone().add(new V(0, 1, 0))) < 0.92) {
+            if (
+              a.m.position.distanceTo(p.clone().add(new V(0, 1, 0))) <
+              (boss ? 0.72 : 0.92)
+            ) {
               damage();
               a.life = 0;
             }
@@ -855,6 +878,25 @@ export async function run(
     traffic(t);
     const close =
       gate.visible && gate.getWorldPosition(new V()).distanceTo(p) < 3.5;
+    const heal = platforms[lastPlatform]?.type === 4 && h.hp < 5;
+    const goal = heal
+      ? "E  •  Восстановить здоровье"
+      : level === 0
+        ? [
+            "Беги вперёд • Прыгай с края",
+            "Двойной прыжок • Нажми в воздухе",
+            "G — удар • F — выстрел • Слева секрет",
+            "Рывок в воздухе • Q",
+          ][lastPlatform] || "К зелёному порталу"
+        : platforms.some((a) => a.type === 6)
+          ? "Избегай активных световых плит"
+          : "Доберись до портала";
+    // Каждые 5 секунд техническая цель чередуется с шуткой из пула.
+    const beat = Math.floor(t / 5);
+    const joke =
+      !heal && level > 0 && beat % 2 === 1
+        ? hintJokes[Math.floor(beat / 2) % hintJokes.length]
+        : "";
     h.hint = close
       ? "Впереди портал"
       : noticeTime > 0
@@ -863,18 +905,7 @@ export async function run(
           ? h.boss
             ? "Уничтожь домофон • F или ПКМ — выстрел"
             : "Войди в портал"
-          : platforms[lastPlatform]?.type === 4 && h.hp < 5
-            ? "E  •  Восстановить здоровье"
-            : level === 0
-              ? [
-                  "Беги вперёд • Прыгай с края",
-                  "Двойной прыжок • Нажми в воздухе",
-                  "G — удар • F — выстрел • Слева секрет",
-                  "Рывок в воздухе • Q",
-                ][lastPlatform] || "К зелёному порталу"
-              : platforms.some((a) => a.type === 6)
-                ? "Избегай активных световых плит"
-                : "Доберись до портала";
+          : joke || goal;
     if (coarse)
       h.hint = h.hint
         .replace("F или ПКМ", "◎")

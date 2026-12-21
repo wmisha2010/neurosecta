@@ -466,6 +466,15 @@ p {
   color: #b9b5db;
   margin-top: 6px;
 }
+.card.level > div {
+  flex: 1;
+  min-width: 0;
+}
+p.quip {
+  margin: 2px 0 14px;
+  color: #ffe08a;
+  font-style: italic;
+}
 .sel,
 .card:hover:not(:disabled) {
   border-color: var(--green);

@@ -59,6 +59,7 @@ import {
   checkAchievements,
   type Achievement,
 } from "./achievements";
+import { levelJokes, winLines } from "./humor";
 const glyphs: Record<string, string> = {
   Н: "M0 0H22V26H52V0H74V72H52V44H22V72H0Z",
   Е: "M0 0H74V17H22V27H66V44H22V55H74V72H0Z",
@@ -545,7 +546,7 @@ function App() {
               <Info />
               Об игре
             </button>
-            <span>v. 1.3.0</span>
+            <span>v. 1.3.1</span>
           </footer>
         </>
       ) : (
@@ -666,12 +667,15 @@ function App() {
                 <p>МИР 01　/　НЕЙРОДВОР</p>
                 {stages.map((a, i) => (
                   <button
-                    className="card"
+                    className="card level"
                     key={i}
                     disabled={i > s.max}
                     onClick={() => go(i)}
                   >
-                    {i === bossIndex ? "⚡" : "0" + (i + 1)}　{a.name}
+                    <div>
+                      {i === bossIndex ? "⚡" : "0" + (i + 1)}　{a.name}
+                      <small>{levelJokes[i]}</small>
+                    </div>
                     <span>
                       {i > s.max ? (
                         <Lock />
@@ -967,6 +971,7 @@ function App() {
                           : `Нейродвор спасён! Подписка домофона отменена. Сердец осталось: ${result.hp}/5.`
                         : `Секреты: ${+result.secret}/1　•　Осталось врагов: ${result.left}`}
                     </p>
+                    <p className="quip">{winLines[prev]}</p>
                     {prev === bossIndex
                       ? btn("Пройти заново", RotateCcw, () => go(0), true)
                       : btn("Дальше", Play, () => go(prev + 1), true)}
